@@ -1,0 +1,137 @@
+﻿using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace BridgeLib
+{
+    public class UdpChannel : IDisposable
+    {
+        public const int headerSize = 20;
+
+        UdpServer _server;
+        Aes _cipher;
+        MessageTransform _downstreamTransform, _upstreamTransform;
+        Socket? _socket;
+        EndPoint _remoteEndPoint;
+        EndPoint _upstreamEndpoint;
+        object _lock = new object();
+        TaskCompletionSource? _cancelExpiryTimer;
+
+        public UdpChannel(UdpServer server, EndPoint remoteEndpoint)
+        {
+            _server = server;
+
+            using (var hasher = SHA256.Create())
+            {
+                var hash = hasher.ComputeHash(Encoding.UTF8.GetBytes(server.config.passphrase!));
+                _cipher = Aes.Create();
+                _cipher.KeySize = 256;
+                _cipher.Key = hash;
+                _cipher.IV = new byte[16];
+                _cipher.Mode = CipherMode.ECB;
+            }
+
+            if (server.config.isEncryptor)
+            {
+                _upstreamTransform = new EncryptorCBC(_cipher);
+                _downstreamTransform = new DecryptorCBC(_cipher);
+            }
+            else
+            {
+                _upstreamTransform = new DecryptorCBC(_cipher);
+                _downstreamTransform = new EncryptorCBC(_cipher);
+            }
+
+            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            _socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+            _remoteEndPoint = remoteEndpoint;
+            _upstreamEndpoint = new IPEndPoint(IPAddress.Parse(server.config.remoteHost!), server.config.remotePort);
+        }
+
+        public void Dispose()
+        {
+            _socket?.Dispose();
+            _socket = null;
+
+            _downstreamTransform.Dispose();
+            _upstreamTransform.Dispose();
+        }
+
+        public void start()
+        {
+            Console.WriteLine($"Starting channel {_remoteEndPoint}.");
+
+            Task.Run(runDownstream);
+            resetExpiryTimer();
+        }
+
+        private async Task runDownstream()
+        {
+            byte[] buffer = new byte[headerSize + _server.config.mtu];
+            int receiveOffset = _server.config.isEncryptor ? 0 : headerSize;
+
+            try
+            {
+                for (; ; )
+                {
+                    var receiveResult = await _socket!.ReceiveFromAsync(
+                        new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
+                        _upstreamEndpoint);
+                    if (receiveResult.RemoteEndPoint != _upstreamEndpoint)
+                        continue;
+
+                    resetExpiryTimer();
+
+                    try
+                    {
+                        int start = receiveOffset;
+                        int length = receiveResult.ReceivedBytes;
+
+                        _downstreamTransform.transform(buffer, ref start, ref length);
+                        await _server.sendDownstream(buffer, start, length, _remoteEndPoint);
+                    }
+                    catch
+                    { }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void resetExpiryTimer()
+        {
+            TaskCompletionSource? originalExpiry;
+            lock (_lock)
+            {
+                originalExpiry = _cancelExpiryTimer;
+                _cancelExpiryTimer = new TaskCompletionSource();
+            }
+
+            originalExpiry?.SetResult();
+            Task.Run(() => monitorExpiry(_cancelExpiryTimer.Task));
+        }
+
+        private async Task monitorExpiry(Task cancel)
+        {
+            var delayTask = Task.Delay(_server.config.channelExpiryTimeout);
+            if (await Task.WhenAny(delayTask, cancel) == delayTask)
+            {
+                _server.removeChannel(_remoteEndPoint);
+
+                lock (_lock)
+                    Dispose();
+
+                Console.WriteLine($"Channel {_remoteEndPoint} expired.");
+            }
+        }
+
+        public async Task onReceiveDownstream(byte[] buffer, int start, int length)
+        {
+            resetExpiryTimer();
+            _upstreamTransform.transform(buffer, ref start, ref length);
+            await _socket!.SendToAsync(new ArraySegment<byte>(buffer, start, length), _upstreamEndpoint);
+        }
+    }
+}
