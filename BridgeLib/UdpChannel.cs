@@ -88,7 +88,24 @@ namespace BridgeLib
                         int start = receiveOffset;
                         int length = receiveResult.ReceivedBytes;
 
+#if DEBUG
+                        if (!_server.config.isEncryptor)
+                        {
+                            Console.WriteLine($"<< {length} bytes");
+                            DebugUtil.dumpData(buffer, start, length);
+                        }
+#endif
+
                         _downstreamTransform.transform(buffer, ref start, ref length);
+
+#if DEBUG
+                        if (_server.config.isEncryptor)
+                        {
+                            Console.WriteLine($">> {length} bytes");
+                            DebugUtil.dumpData(buffer, start, length);
+                        }
+#endif
+
                         await _server.sendDownstream(buffer, start, length, _remoteEndPoint);
                     }
                     catch
@@ -129,8 +146,25 @@ namespace BridgeLib
 
         public async Task onReceiveDownstream(byte[] buffer, int start, int length)
         {
+#if DEBUG
+            if (_server.config.isEncryptor)
+            {
+                Console.WriteLine($"<< {length} bytes");
+                DebugUtil.dumpData(buffer, start, length);
+            }
+#endif
+
             resetExpiryTimer();
             _upstreamTransform.transform(buffer, ref start, ref length);
+
+#if DEBUG
+            if (!_server.config.isEncryptor)
+            {
+                Console.WriteLine($"<< {length} bytes");
+                DebugUtil.dumpData(buffer, start, length);
+            }
+#endif
+
             await _socket!.SendToAsync(new ArraySegment<byte>(buffer, start, length), _upstreamEndpoint);
         }
     }

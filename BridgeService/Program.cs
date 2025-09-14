@@ -25,10 +25,32 @@ namespace BridgeService
             _server?.Dispose();
             _server = null;
         }
+
+        public void start()
+        {
+            OnStart([]);
+        }
+
+        public void stop()
+        {
+            OnStop();
+        }
     }
 
     internal class Program
     {
+        static Config loadConfig()
+        {
+            var config = new Config();
+            config.listeningPort = int.Parse(ConfigurationManager.AppSettings["localPort"]!);
+            config.remotePort = int.Parse(ConfigurationManager.AppSettings["remotePort"]!);
+            config.remoteHost = ConfigurationManager.AppSettings["remoteHost"]!;
+            config.isEncryptor = int.Parse(ConfigurationManager.AppSettings["encryptor"]!) != 0;
+            config.passphrase = ConfigurationManager.AppSettings["passphrase"]!;
+
+            return config;
+        }
+
         static void Main(string[] args)
         {
             if (args.Length == 1 && args[0] == "-t")
@@ -76,16 +98,22 @@ namespace BridgeService
                 while (Console.ReadLine() != "exit")
                     ;
             }
+            else if (args.Length == 1 && args[0] == "-i")
+            {
+                var config = loadConfig();
+                var service = new UdpBridgeService(config);
+                service.start();
+
+                Console.WriteLine("Service started. Type \"exit\" to stop.");
+                while (Console.ReadLine() != "exit")
+                    ;
+
+                service.stop();
+            }
             else if (args.Length == 0)
             {
                 // Run as service.
-                var config = new Config();
-                config.listeningPort = int.Parse(ConfigurationManager.AppSettings["localPort"]!);
-                config.remotePort = int.Parse(ConfigurationManager.AppSettings["remotePort"]!);
-                config.remoteHost = ConfigurationManager.AppSettings["remoteHost"]!;
-                config.isEncryptor = int.Parse(ConfigurationManager.AppSettings["encryptor"]!) != 0;
-                config.passphrase = ConfigurationManager.AppSettings["passphrase"]!;
-
+                var config = loadConfig();
                 ServiceBase.Run(new UdpBridgeService(config));
             }
             else
