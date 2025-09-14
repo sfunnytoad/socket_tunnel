@@ -62,7 +62,7 @@ namespace BridgeLib
         {
             Console.WriteLine($"Starting channel {_remoteEndPoint}.");
 
-            Task.Run(runDownstream);
+            _ = runDownstream();
             resetExpiryTimer();
         }
 
@@ -130,7 +130,7 @@ namespace BridgeLib
             }
 
             originalExpiry?.SetResult();
-            Task.Run(() => monitorExpiry(_cancelExpiryTimer.Task));
+            _ = monitorExpiry(_cancelExpiryTimer.Task);
         }
 
         private async Task monitorExpiry(Task cancel)

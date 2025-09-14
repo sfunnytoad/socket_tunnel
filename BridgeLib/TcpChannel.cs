@@ -50,7 +50,7 @@ namespace BridgeLib
         {
             Console.WriteLine($"Starting channel {_downstreamSocket!.RemoteEndPoint}.");
 
-            Task.Run(startAsync);
+            _ = startAsync();
         }
 
         private async Task startAsync()
@@ -59,8 +59,8 @@ namespace BridgeLib
             {
                 await _upstreamSocket!.ConnectAsync(new IPEndPoint(IPAddress.Parse(_server.config.remoteHost!), _server.config.remotePort));
 
-                _ = Task.Run(runEncryptor);
-                _ = Task.Run(runDecryptor);
+                _ = runEncryptor();
+                _ = runDecryptor();
                 resetExpiryTimer();
             }
             catch (Exception ex)
@@ -169,7 +169,7 @@ namespace BridgeLib
             }
 
             originalExpiry?.SetResult();
-            Task.Run(() => monitorExpiry(_cancelExpiryTimer.Task));
+            _ = monitorExpiry(_cancelExpiryTimer.Task);
         }
 
         private async Task monitorExpiry(Task cancel)

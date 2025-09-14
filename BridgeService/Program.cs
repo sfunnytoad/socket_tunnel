@@ -17,7 +17,7 @@ namespace BridgeService
         protected override void OnStart(string[] args)
         {
             _server = new TcpServer(_config);
-            Task.Run(_server.run);
+            Task.Factory.StartNew(_server.run);
         }
 
         protected override void OnStop()
@@ -70,8 +70,8 @@ namespace BridgeService
                 up.remotePort = 10001;
                 up.isEncryptor = false;
 
-                Task.Run(new TcpServer(down).run);
-                Task.Run(new TcpServer(up).run);
+                Task.Factory.StartNew(new TcpServer(down).run);
+                Task.Factory.StartNew(new TcpServer(up).run);
 
                 while (Console.ReadLine() != "exit")
                     ;
@@ -93,7 +93,7 @@ namespace BridgeService
                 config.isEncryptor = int.Parse(args[5]) != 0;
 
                 var server = new TcpServer(config);
-                Task.Run(server.run);
+                Task.Factory.StartNew(server.run);
 
                 while (Console.ReadLine() != "exit")
                     ;
