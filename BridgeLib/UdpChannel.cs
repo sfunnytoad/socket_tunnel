@@ -77,9 +77,9 @@ namespace BridgeLib
                 {
                     var receiveResult = await _socket!.ReceiveFromAsync(
                         new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
-                        _upstreamEndpoint);
-                    if (receiveResult.RemoteEndPoint != _upstreamEndpoint)
-                        continue;
+                        new IPEndPoint(IPAddress.Any, 0));
+                    // if (receiveResult.RemoteEndPoint != _upstreamEndpoint)
+                    //     continue;
 
                     resetExpiryTimer();
 
@@ -108,12 +108,15 @@ namespace BridgeLib
 
                         await _server.sendDownstream(buffer, start, length, _remoteEndPoint);
                     }
-                    catch
-                    { }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(ex.ToString());
+                    }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Console.WriteLine(ex.ToString());
             }
         }
 

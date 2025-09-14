@@ -78,7 +78,10 @@ namespace BridgeLib
 
                     await channel.onReceiveDownstream(buffer, receiveOffset, receiveResult.ReceivedBytes);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(ex.ToString());
+                }
             }
         }
 

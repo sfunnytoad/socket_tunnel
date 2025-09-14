@@ -4,19 +4,19 @@ using System.ServiceProcess;
 
 namespace BridgeService
 {
-    internal class UdpBridgeService : ServiceBase
+    internal class NetworkBridgeService : ServiceBase
     {
         Config _config;
-        UdpServer? _server = null;
+        TcpServer? _server = null;
 
-        public UdpBridgeService(Config config)
+        public NetworkBridgeService(Config config)
         {
             _config = config;
         }
 
         protected override void OnStart(string[] args)
         {
-            _server = new UdpServer(_config);
+            _server = new TcpServer(_config);
             Task.Run(_server.run);
         }
 
@@ -70,8 +70,8 @@ namespace BridgeService
                 up.remotePort = 10001;
                 up.isEncryptor = false;
 
-                Task.Run(new UdpServer(down).run);
-                Task.Run(new UdpServer(up).run);
+                Task.Run(new TcpServer(down).run);
+                Task.Run(new TcpServer(up).run);
 
                 while (Console.ReadLine() != "exit")
                     ;
@@ -92,7 +92,7 @@ namespace BridgeService
                 config.remotePort = int.Parse(args[4]);
                 config.isEncryptor = int.Parse(args[5]) != 0;
 
-                var server = new UdpServer(config);
+                var server = new TcpServer(config);
                 Task.Run(server.run);
 
                 while (Console.ReadLine() != "exit")
@@ -101,7 +101,7 @@ namespace BridgeService
             else if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                var service = new UdpBridgeService(config);
+                var service = new NetworkBridgeService(config);
                 service.start();
 
                 Console.WriteLine("Service started. Type \"exit\" to stop.");
@@ -114,7 +114,7 @@ namespace BridgeService
             {
                 // Run as service.
                 var config = loadConfig();
-                ServiceBase.Run(new UdpBridgeService(config));
+                ServiceBase.Run(new NetworkBridgeService(config));
             }
             else
             {
