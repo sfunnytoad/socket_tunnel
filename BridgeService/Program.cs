@@ -101,14 +101,14 @@ namespace BridgeService
             else if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                var service = new NetworkBridgeService(config);
-                service.start();
+                using (var server = new TcpServer(config))
+                {
+                    Task.Factory.StartNew(server.run);
 
-                Console.WriteLine("Service started. Type \"exit\" to stop.");
-                while (Console.ReadLine() != "exit")
-                    ;
-
-                service.stop();
+                    Console.WriteLine("Service started. Type \"exit\" to stop.");
+                    while (Console.ReadLine() != "exit")
+                        ;
+                }
             }
             else if (args.Length == 0)
             {
