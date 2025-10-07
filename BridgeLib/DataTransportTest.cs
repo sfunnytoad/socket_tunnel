@@ -107,16 +107,16 @@ namespace BridgeLib
                 await Task.Delay(500); // Give broker time to start listening
                 
                 var server = await StartServer();
-                await Task.Delay(500); // Give server time to start listening
-                
-                var upstream = await StartUpstream();
-                await Task.Delay(500); // Give upstream time to connect
+                await Task.Delay(500); // Give server time to connect to broker
                 
                 var client = await StartClient();
-                await Task.Delay(500); // Give client time to start listening
+                await Task.Delay(500); // Give client time to connect to broker
                 
                 var downstream = await StartDownstream();
-                await Task.Delay(1000); // Give downstream time to connect
+                await Task.Delay(500); // Give downstream time to connect to client
+                
+                var upstream = await StartUpstream();
+                await Task.Delay(500); // Give upstream time to start listening
 
                 // Test downstream -> upstream direction
                 Console.WriteLine("\n=== Testing Downstream -> Upstream ===");
@@ -216,7 +216,9 @@ namespace BridgeLib
             {
                 listeningPort = SERVER_UPSTREAM_PORT, // Server listens on upstream port
                 remoteHost = "127.0.0.1",
-                remotePort = BROKER_SERVER_PORT, // Server connects to broker's server port
+                remotePort = SERVER_UPSTREAM_PORT, // Server connects to upstream on this port
+                brokerHost = "127.0.0.1",
+                brokerPort = BROKER_SERVER_PORT, // Server connects to broker's server port
                 isEncryptor = false,
                 passphrase = TEST_PASSPHRASE
             };
@@ -368,6 +370,7 @@ namespace BridgeLib
     public class TestUpstream : IDisposable
     {
         private Socket? _connection;
+        private Socket? _listener;
         private readonly int _port;
 
         public TestUpstream(int port)
@@ -377,17 +380,26 @@ namespace BridgeLib
 
         public async Task StartAsync()
         {
-            // Connect to server
-            _connection = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            await _connection.ConnectAsync(new IPEndPoint(IPAddress.Parse("127.0.0.1"), _port));
-            Console.WriteLine($"Upstream connected to server on port {_port}");
+            // Listen for server connections
+            _listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            _listener.Bind(new IPEndPoint(IPAddress.Any, _port));
+            _listener.Listen();
+            Console.WriteLine($"Upstream listening on port {_port}");
+            
+            // Accept connection from server in background (non-blocking)
+            _ = Task.Run(async () =>
+            {
+                _connection = await _listener.AcceptAsync();
+                Console.WriteLine($"Upstream accepted connection from server on port {_port}");
+            });
         }
 
         public async Task SendAsync(byte[] data, int offset, int count)
         {
-            if (_connection == null)
+            // Wait for connection to be established
+            while (_connection == null)
             {
-                throw new InvalidOperationException("Upstream not connected");
+                await Task.Delay(10);
             }
             
             await _connection.SendAsync(new ArraySegment<byte>(data, offset, count));
@@ -396,11 +408,12 @@ namespace BridgeLib
 
         public async Task<byte[]> ReceiveAsync()
         {
-            if (_connection == null)
+            // Wait for connection to be established
+            while (_connection == null)
             {
-                throw new InvalidOperationException("Upstream not connected");
+                await Task.Delay(10);
             }
-
+            
             var buffer = new byte[4096];
             var receivedBytes = await _connection.ReceiveAsync(new ArraySegment<byte>(buffer));
             
@@ -414,6 +427,7 @@ namespace BridgeLib
         public void Dispose()
         {
             _connection?.Dispose();
+            _listener?.Dispose();
         }
     }
 

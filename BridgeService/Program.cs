@@ -15,7 +15,6 @@ namespace BridgeService
             config.isEncryptor = int.Parse(ConfigurationManager.AppSettings["encryptor"]!) != 0;
             config.passphrase = ConfigurationManager.AppSettings["passphrase"]!;
             config.protocol = ConfigurationManager.AppSettings["protocol"] ?? "tcp";
-            config.mode = ConfigurationManager.AppSettings["mode"] ?? "bridge";
             config.brokerHost = ConfigurationManager.AppSettings["brokerHost"];
             config.brokerPort = int.Parse(ConfigurationManager.AppSettings["brokerPort"] ?? "0");
 
@@ -114,12 +113,7 @@ namespace BridgeService
             {
                 var config = loadConfig();
                 IDisposable server;
-                if (config.mode.ToLower() == "client")
-                {
-                    server = new Client(config);
-                    Task.Factory.StartNew(async () => await ((Client)server).StartAsync());
-                }
-                else if (config.protocol.ToLower() == "udp")
+                if (config.protocol.ToLower() == "udp")
                 {
                     server = new UdpServer(config);
                     Task.Factory.StartNew(((UdpServer)server).run);
@@ -130,7 +124,7 @@ namespace BridgeService
                     Task.Factory.StartNew(((TcpServer)server).run);
                 }
 
-                Console.WriteLine($"Service started ({config.mode.ToUpper()}). Type \"exit\" to stop.");
+                Console.WriteLine($"Service started ({config.protocol.ToUpper()}). Type \"exit\" to stop.");
                 while (Console.ReadLine() != "exit")
                     ;
                 
@@ -161,12 +155,7 @@ namespace BridgeService
 
         protected override void OnStart(string[] serviceArgs)
         {
-            if (_config.mode.ToLower() == "client")
-            {
-                _server = new Client(_config);
-                Task.Factory.StartNew(async () => await ((Client)_server).StartAsync());
-            }
-            else if (_config.protocol.ToLower() == "udp")
+            if (_config.protocol.ToLower() == "udp")
             {
                 _server = new UdpServer(_config);
                 Task.Factory.StartNew(((UdpServer)_server).run);

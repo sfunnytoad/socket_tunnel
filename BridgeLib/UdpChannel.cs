@@ -47,6 +47,7 @@ namespace BridgeLib
             _socket.Bind(new IPEndPoint(IPAddress.Any, 0));
             _remoteEndPoint = remoteEndpoint;
             _upstreamEndpoint = new IPEndPoint(IPAddress.Parse(server.config.remoteHost!), server.config.remotePort);
+            _socket.Connect(_upstreamEndpoint);
         }
 
         public void Dispose()

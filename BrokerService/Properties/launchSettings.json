@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "BrokerService": {
+      "commandName": "Project",
+      "commandLineArgs": "-i"
+    }
+  }
+}

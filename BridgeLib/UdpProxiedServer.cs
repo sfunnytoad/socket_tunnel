@@ -17,7 +17,8 @@ namespace BridgeLib
         
         // Channel management
         private readonly object _lock = new object();
-        private readonly Dictionary<uint, Socket> _channelSockets = new Dictionary<uint, Socket>();
+        private readonly Dictionary<uint, MultiplexedChannel> _channels = new Dictionary<uint, MultiplexedChannel>();
+        private CancellationTokenSource? _helloCts;
 
         public UdpProxiedServer(Config config)
         {
@@ -44,13 +45,16 @@ namespace BridgeLib
             
             _brokerConnection?.Dispose();
             
+            _helloCts?.Cancel();
+            _helloCts?.Dispose();
+            
             lock (_lock)
             {
-                foreach (var socket in _channelSockets.Values)
+                foreach (var channel in _channels.Values)
                 {
-                    socket?.Dispose();
+                    channel?.Dispose();
                 }
-                _channelSockets.Clear();
+                _channels.Clear();
             }
             
             _encryptTransform?.Dispose();
@@ -74,6 +78,38 @@ namespace BridgeLib
 
             // Start processing from broker
             _ = ProcessFromBrokerAsync();
+            
+            // Start periodic hello messages
+            _helloCts = new CancellationTokenSource();
+            _ = SendPeriodicHelloAsync(_helloCts.Token);
+        }
+        
+        private async Task SendPeriodicHelloAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested && !_disposed)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken); // Send hello every 30 seconds
+                    
+                    if (_brokerConnection != null && !_disposed)
+                    {
+                        var helloMessage = new MultiplexedMessage(0, new byte[] { 0x48, 0x65, 0x6C, 0x6C, 0x6F }, 5); // "Hello"
+                        var helloBytes = helloMessage.ToBytes();
+                        await _brokerConnection.SendToAsync(new ArraySegment<byte>(helloBytes), 
+                            new IPEndPoint(IPAddress.Parse(_config.brokerHost!), _config.brokerPort));
+                        Console.WriteLine($"UDP Server sent periodic hello message to broker");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error sending periodic hello: {ex}");
+                }
+            }
         }
         
         private async Task ProcessFromBrokerAsync()
@@ -137,25 +173,38 @@ namespace BridgeLib
 
                 // Get or create upstream socket for this channel
                 Socket upstreamSocket;
+                MultiplexedChannel channel;
                 bool isNewChannel = false;
                 lock (_lock)
                 {
-                    if (!_channelSockets.TryGetValue(message.ChannelId, out upstreamSocket))
+                    if (!_channels.TryGetValue(message.ChannelId, out channel))
                     {
                         // Create new upstream socket for this channel
                         upstreamSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
                         upstreamSocket.Bind(new IPEndPoint(IPAddress.Any, 0)); // Bind to ephemeral port
-                        _channelSockets[message.ChannelId] = upstreamSocket;
+                        
+                        // Create channel for this socket
+                        channel = new MultiplexedChannel(message.ChannelId, upstreamSocket, null);
+                        channel.StartTimeout(_config.channelExpiryTimeout, OnChannelTimeout);
+                        _channels[message.ChannelId] = channel;
+                        
                         isNewChannel = true;
                         Console.WriteLine($"UDP Server created upstream socket for channel {message.ChannelId}");
+                    }
+                    else
+                    {
+                        upstreamSocket = channel.Socket!;
                     }
                 }
 
                 // Spawn task for new channel socket to listen for upstream data
                 if (isNewChannel)
                 {
-                    _ = ProcessChannelUpstreamAsync(message.ChannelId, upstreamSocket);
+                    _ = ProcessChannelUpstreamAsync(channel, upstreamSocket);
                 }
+                
+                // Reset timeout on activity (using the channel we already have)
+                channel.StartTimeout(_config.channelExpiryTimeout, OnChannelTimeout);
 
                 // Decrypt the data before sending to upstream
                 int start = 0;
@@ -177,7 +226,7 @@ namespace BridgeLib
             }
         }
 
-        private async Task ProcessChannelUpstreamAsync(uint channelId, Socket channelSocket)
+        private async Task ProcessChannelUpstreamAsync(MultiplexedChannel channel, Socket channelSocket)
         {
             var buffer = new byte[4096];
             while (!_disposed)
@@ -188,17 +237,37 @@ namespace BridgeLib
                         new ArraySegment<byte>(buffer), 
                         new IPEndPoint(IPAddress.Any, 0));
                     
-                    Console.WriteLine($"UDP Server received upstream data from channel {channelId}");
+                    Console.WriteLine($"UDP Server received upstream data from channel {channel.ChannelId}");
+                    
+                    // Reset timeout on activity (using the channel we already have)
+                    channel.StartTimeout(_config.channelExpiryTimeout, OnChannelTimeout);
                     
                     // Encrypt and send to broker
-                    await ProcessPlainDataAsync(buffer, receiveResult.ReceivedBytes, channelId);
+                    await ProcessPlainDataAsync(buffer, receiveResult.ReceivedBytes, channel.ChannelId);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Error processing upstream data for channel {channelId}: {ex}");
+                    Console.WriteLine($"Error processing upstream data for channel {channel.ChannelId}: {ex}");
                     break;
                 }
             }
+        }
+        
+        private async Task OnChannelTimeout(uint channelId)
+        {
+            MultiplexedChannel? channelToDispose = null;
+            
+            lock (_lock)
+            {
+                if (_channels.TryGetValue(channelId, out channelToDispose))
+                {
+                    _channels.Remove(channelId);
+                    Console.WriteLine($"UDP Server channel {channelId} timed out - removing");
+                }
+            }
+            
+            // Dispose channel outside the lock (this will also dispose the socket)
+            channelToDispose?.Dispose();
         }
     }
 }

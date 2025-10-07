@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "ServerService": {
+      "commandName": "Project",
+      "commandLineArgs": "-i"
+    }
+  }
+}

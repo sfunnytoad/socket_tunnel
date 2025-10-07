@@ -7,7 +7,7 @@ namespace BrokerService
     internal class BrokerNetworkService : ServiceBase
     {
         Config _config;
-        TcpBroker? _broker = null;
+        IDisposable? _broker = null;
 
         public BrokerNetworkService(Config config)
         {
@@ -16,8 +16,20 @@ namespace BrokerService
 
         protected override void OnStart(string[] serviceArgs)
         {
-            _broker = new TcpBroker(_config);
-            Task.Factory.StartNew(async () => await _broker.StartAsync());
+            if (_config.protocol == "tcp")
+            {
+                var broker = new TcpBroker(_config);
+                Task.Factory.StartNew(broker.StartAsync);
+                _broker = broker;
+            }
+            else if (_config.protocol == "udp")
+            {
+                var broker = new UdpBroker(_config);
+                Task.Factory.StartNew(broker.StartAsync);
+                _broker = broker;
+            }
+            else
+                throw new ArgumentException($"Unsupported protocol: {_config.protocol}");
         }
 
         protected override void OnStop()
@@ -44,7 +56,6 @@ namespace BrokerService
             var config = new Config();
             config.listeningPort = int.Parse(ConfigurationManager.AppSettings["clientPort"]!);
             config.remotePort = int.Parse(ConfigurationManager.AppSettings["serverPort"]!);
-            config.remoteHost = ConfigurationManager.AppSettings["brokerHost"]!;
             config.passphrase = ConfigurationManager.AppSettings["passphrase"]!;
             config.protocol = ConfigurationManager.AppSettings["protocol"] ?? "tcp";
 
@@ -56,14 +67,15 @@ namespace BrokerService
             if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                using (var broker = new TcpBroker(config))
+                using (var service = new BrokerNetworkService(config))
                 {
-                    Task.Factory.StartNew(async () => await broker.StartAsync());
+                    service.start();
 
-                    Console.WriteLine($"Broker started - Client port: {config.listeningPort}, Server port: {config.remotePort}");
                     Console.WriteLine("Type \"exit\" to stop.");
                     while (Console.ReadLine() != "exit")
                         ;
+
+                    service.stop();
                 }
             }
             else if (args.Length == 0)
@@ -71,6 +83,25 @@ namespace BrokerService
                 // Run as service.
                 var config = loadConfig();
                 ServiceBase.Run(new BrokerNetworkService(config));
+            }
+            else if (args.Length >= 1 && args[0] == "-c")
+            {
+                if (args.Length < 4)
+                {
+                    Console.WriteLine("Invalid arguments. Expected: client-port server-port passphrase [protocol]");
+                    return;
+                }
+
+                var config = new Config();
+                config.listeningPort = int.Parse(args[1]); // client port
+                config.remotePort = int.Parse(args[2]); // server port
+                config.passphrase = args[3];
+                config.protocol = args.Length >= 5 ? args[4] : "tcp";
+
+                var service = new BrokerNetworkService(config);
+                service.start();
+
+                Thread.Sleep(Timeout.Infinite);
             }
             else
             {

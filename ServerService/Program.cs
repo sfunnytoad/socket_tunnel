@@ -7,7 +7,7 @@ namespace ServerService
     internal class ServerNetworkService : ServiceBase
     {
         Config _config;
-        TcpProxiedServer? _server = null;
+        IDisposable? _server = null;
 
         public ServerNetworkService(Config config)
         {
@@ -16,8 +16,20 @@ namespace ServerService
 
         protected override void OnStart(string[] serviceArgs)
         {
-            _server = new TcpProxiedServer(_config);
-            Task.Factory.StartNew(async () => await _server.StartAsync());
+            if (_config.protocol == "tcp")
+            {
+                var server = new TcpProxiedServer(_config);
+                _server = server;
+                Task.Factory.StartNew(server.StartAsync);
+            }
+            else if (_config.protocol == "udp")
+            {
+                var server = new UdpProxiedServer(_config);
+                _server = server;
+                Task.Factory.StartNew(server.StartAsync);
+            }
+            else
+                throw new ArgumentException($"Unsupported protocol: {_config.protocol}");
         }
 
         protected override void OnStop()
@@ -42,9 +54,10 @@ namespace ServerService
         static Config loadConfig()
         {
             var config = new Config();
-            config.listeningPort = int.Parse(ConfigurationManager.AppSettings["upstreamPort"]!);
-            config.remotePort = int.Parse(ConfigurationManager.AppSettings["brokerPort"]!);
-            config.remoteHost = ConfigurationManager.AppSettings["brokerHost"]!;
+            config.remoteHost = ConfigurationManager.AppSettings["upstreamHost"]!;
+            config.remotePort = int.Parse(ConfigurationManager.AppSettings["upstreamPort"]!);
+            config.brokerHost = ConfigurationManager.AppSettings["brokerHost"]!;
+            config.brokerPort = int.Parse(ConfigurationManager.AppSettings["brokerPort"]!);
             config.passphrase = ConfigurationManager.AppSettings["passphrase"]!;
             config.protocol = ConfigurationManager.AppSettings["protocol"] ?? "tcp";
 
@@ -56,14 +69,16 @@ namespace ServerService
             if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                using (var server = new TcpProxiedServer(config))
+                using (var service = new ServerNetworkService(config))
                 {
-                    Task.Factory.StartNew(async () => await server.StartAsync());
+                    service.start();
 
-                    Console.WriteLine($"Server started - Broker: {config.remoteHost}:{config.remotePort}, Upstream: {config.remoteHost}:{config.listeningPort}");
+                    Console.WriteLine($"Server started - Broker: {config.brokerHost}:{config.brokerPort}, Upstream: {config.remoteHost}:{config.remotePort}");
                     Console.WriteLine("Type \"exit\" to stop.");
                     while (Console.ReadLine() != "exit")
                         ;
+
+                    service.stop();
                 }
             }
             else if (args.Length == 0)
@@ -71,6 +86,26 @@ namespace ServerService
                 // Run as service.
                 var config = loadConfig();
                 ServiceBase.Run(new ServerNetworkService(config));
+            }
+            else if (args.Length >= 1 && args[0] == "-c")
+            {
+                if (args.Length < 6)
+                {
+                    Console.WriteLine("Invalid arguments. Expected: remote-host remote-port broker-host broker-port passphrase [protocol]");
+                    return;
+                }
+
+                var config = new Config();
+                config.remoteHost = args[1];
+                config.remotePort = int.Parse(args[2]);
+                config.brokerHost = args[3];
+                config.brokerPort = int.Parse(args[4]);
+                config.passphrase = args[5];
+                config.protocol = args.Length >= 7 ? args[6] : "tcp";
+
+                var service = new ServerNetworkService(config);
+                service.start();
+                Thread.Sleep(Timeout.Infinite);
             }
             else
             {
