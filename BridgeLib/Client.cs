@@ -15,7 +15,6 @@ namespace BridgeLib
         private MessageTransform? _decryptTransform;
         private readonly object _lock = new object();
         private bool _disposed = false;
-        private uint _channelId = 1;
         
         public Client(Config config)
         {

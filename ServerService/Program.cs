@@ -7,7 +7,7 @@ namespace ServerService
     internal class ServerNetworkService : ServiceBase
     {
         Config _config;
-        Server? _server = null;
+        TcpProxiedServer? _server = null;
 
         public ServerNetworkService(Config config)
         {
@@ -16,7 +16,7 @@ namespace ServerService
 
         protected override void OnStart(string[] serviceArgs)
         {
-            _server = new Server(_config);
+            _server = new TcpProxiedServer(_config);
             Task.Factory.StartNew(async () => await _server.StartAsync());
         }
 
@@ -56,7 +56,7 @@ namespace ServerService
             if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                using (var server = new Server(config))
+                using (var server = new TcpProxiedServer(config))
                 {
                     Task.Factory.StartNew(async () => await server.StartAsync());
 

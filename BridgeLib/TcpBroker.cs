@@ -3,7 +3,7 @@ using System.Net.Sockets;
 
 namespace BridgeLib
 {
-    public class Broker : IDisposable
+    public class TcpBroker : IDisposable
     {
         private readonly Config _config;
         private Socket? _clientListenerSocket;
@@ -15,7 +15,7 @@ namespace BridgeLib
         private bool _disposed = false;
         private CancellationTokenSource? _timeoutCts;
         
-        public Broker(Config config)
+        public TcpBroker(Config config)
         {
             _config = config;
         }

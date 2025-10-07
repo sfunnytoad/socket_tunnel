@@ -12,6 +12,7 @@ namespace BridgeLib
         public EndPoint? RemoteEndPoint { get; set; }
         public DateTime LastActivity { get; set; }
         public bool IsActive { get; set; } = true;
+        public CancellationTokenSource? TimeoutCts { get; set; }
         
         public MultiplexedChannel(uint channelId, Socket socket, EndPoint remoteEndPoint)
         {
@@ -26,9 +27,38 @@ namespace BridgeLib
             LastActivity = DateTime.UtcNow;
         }
         
+        public void StartTimeout(int timeoutMs, Func<uint, Task> timeoutCallback)
+        {
+            // Cancel existing timeout if any
+            TimeoutCts?.Cancel();
+            TimeoutCts?.Dispose();
+            
+            // Update activity timestamp
+            LastActivity = DateTime.UtcNow;
+            
+            // Start new timeout
+            TimeoutCts = new CancellationTokenSource();
+            _ = TimeoutTask(timeoutMs, timeoutCallback);
+        }
+        
+        private async Task TimeoutTask(int timeoutMs, Func<uint, Task> timeoutCallback)
+        {
+            try
+            {
+                await Task.Delay(timeoutMs, TimeoutCts!.Token);
+                await timeoutCallback(ChannelId);
+            }
+            catch (OperationCanceledException)
+            {
+                // Timeout was cancelled (activity occurred) - this is normal
+            }
+        }
+        
         public void Dispose()
         {
             IsActive = false;
+            TimeoutCts?.Cancel();
+            TimeoutCts?.Dispose();
             Socket?.Dispose();
             Socket = null;
         }

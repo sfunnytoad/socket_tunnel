@@ -5,7 +5,7 @@ using System.Text;
 
 namespace BridgeLib
 {
-    public class Server : IDisposable
+    public class TcpProxiedServer : IDisposable
     {
         private readonly Config _config;
         private Socket? _brokerConnection;
@@ -16,7 +16,7 @@ namespace BridgeLib
         private readonly object _lock = new object();
         private bool _disposed = false;
         
-        public Server(Config config)
+        public TcpProxiedServer(Config config)
         {
             _config = config;
             

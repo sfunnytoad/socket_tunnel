@@ -7,7 +7,7 @@ namespace BrokerService
     internal class BrokerNetworkService : ServiceBase
     {
         Config _config;
-        Broker? _broker = null;
+        TcpBroker? _broker = null;
 
         public BrokerNetworkService(Config config)
         {
@@ -16,7 +16,7 @@ namespace BrokerService
 
         protected override void OnStart(string[] serviceArgs)
         {
-            _broker = new Broker(_config);
+            _broker = new TcpBroker(_config);
             Task.Factory.StartNew(async () => await _broker.StartAsync());
         }
 
@@ -56,7 +56,7 @@ namespace BrokerService
             if (args.Length == 1 && args[0] == "-i")
             {
                 var config = loadConfig();
-                using (var broker = new Broker(config))
+                using (var broker = new TcpBroker(config))
                 {
                     Task.Factory.StartNew(async () => await broker.StartAsync());
 
