@@ -4,7 +4,7 @@ using System.ServiceProcess;
 
 namespace ServerService
 {
-    internal class ServerNetworkService : ServiceBase
+    internal class ServerNetworkService : IDisposable
     {
         Config _config;
         IDisposable? _server = null;
@@ -14,7 +14,12 @@ namespace ServerService
             _config = config;
         }
 
-        protected override void OnStart(string[] serviceArgs)
+        public void Dispose()
+        {
+            stop();
+        }
+
+        public void start()
         {
             if (_config.protocol == "tcp")
             {
@@ -32,20 +37,30 @@ namespace ServerService
                 throw new ArgumentException($"Unsupported protocol: {_config.protocol}");
         }
 
-        protected override void OnStop()
+        public void stop()
         {
             _server?.Dispose();
             _server = null;
         }
+    }
 
-        public void start()
+    internal class ServerNetworkWindowsService : ServiceBase
+    {
+        ServerNetworkService _service;
+
+        public ServerNetworkWindowsService(Config config)
         {
-            OnStart([]);
+            _service = new ServerNetworkService(config);
         }
 
-        public void stop()
+        protected override void OnStart(string[] serviceArgs)
         {
-            OnStop();
+            _service.start();
+        }
+
+        protected override void OnStop()
+        {
+            _service.stop();
         }
     }
 
@@ -85,7 +100,7 @@ namespace ServerService
             {
                 // Run as service.
                 var config = loadConfig();
-                ServiceBase.Run(new ServerNetworkService(config));
+                ServiceBase.Run(new ServerNetworkWindowsService(config));
             }
             else if (args.Length >= 1 && args[0] == "-c")
             {
