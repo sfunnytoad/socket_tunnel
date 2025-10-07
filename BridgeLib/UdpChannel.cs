@@ -141,8 +141,11 @@ namespace BridgeLib
                 _server.removeChannel(_remoteEndPoint);
 
                 lock (_lock)
-                    Dispose();
-
+                {
+                    // Just mark as expired, dispose outside lock
+                }
+                
+                Dispose();
                 Console.WriteLine($"Channel {_remoteEndPoint} expired.");
             }
         }

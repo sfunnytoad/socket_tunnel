@@ -13,6 +13,7 @@ namespace BridgeLib
         private readonly object _lock = new object();
         private uint _nextChannelId = 1;
         private bool _disposed = false;
+        private CancellationTokenSource? _timeoutCts;
         
         public Broker(Config config)
         {
@@ -28,12 +29,19 @@ namespace BridgeLib
             _serverListenerSocket?.Dispose();
             _serverConnection?.Dispose();
             
+            _timeoutCts?.Cancel();
+            _timeoutCts?.Dispose();
+            
+            List<MultiplexedChannel> channelsToDispose;
             lock (_lock)
             {
-                foreach (var channel in _clientChannels.Values)
-                    channel.Dispose();
+                channelsToDispose = _clientChannels.Values.ToList();
                 _clientChannels.Clear();
             }
+            
+            // Dispose channels outside the lock
+            foreach (var channel in channelsToDispose)
+                channel.Dispose();
         }
         
         public async Task StartAsync()
@@ -50,9 +58,69 @@ namespace BridgeLib
             
             Console.WriteLine($"Broker started - Client port: {_config.listeningPort}, Server port: {_config.remotePort}");
             
+            // Start timeout cleanup task
+            _timeoutCts = new CancellationTokenSource();
+            _ = TimeoutCleanupAsync(_timeoutCts.Token);
+            
             // Start accepting connections
             _ = AcceptClientsAsync();
             _ = AcceptServersAsync();
+        }
+        
+        private async Task TimeoutCleanupAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested && !_disposed)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken); // Check every 30 seconds
+                    
+                    var timeoutThreshold = DateTime.UtcNow.AddMilliseconds(-_config.channelExpiryTimeout);
+                    var channelsToRemove = new List<uint>();
+                    var channelsToDispose = new List<MultiplexedChannel>();
+                    
+                    lock (_lock)
+                    {
+                        foreach (var kvp in _clientChannels)
+                        {
+                            if (kvp.Value.LastActivity < timeoutThreshold)
+                            {
+                                channelsToRemove.Add(kvp.Key);
+                            }
+                        }
+                        
+                        // Collect channels to remove
+                        foreach (var channelId in channelsToRemove)
+                        {
+                            if (_clientChannels.TryGetValue(channelId, out var channel))
+                            {
+                                Console.WriteLine($"Channel {channelId} timed out - removing");
+                                channelsToDispose.Add(channel);
+                                _clientChannels.Remove(channelId);
+                            }
+                        }
+                    }
+                    
+                    // Dispose channels outside the lock
+                    foreach (var channel in channelsToDispose)
+                    {
+                        channel.Dispose();
+                    }
+                    
+                    if (channelsToRemove.Count > 0)
+                    {
+                        Console.WriteLine($"Cleaned up {channelsToRemove.Count} timed out channels");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error in timeout cleanup: {ex}");
+                }
+            }
         }
         
         private async Task AcceptClientsAsync()
@@ -84,11 +152,15 @@ namespace BridgeLib
                     var serverSocket = await _serverListenerSocket!.AcceptAsync();
                     
                     // Disconnect existing server if any
+                    Socket? oldServerConnection;
                     lock (_lock)
                     {
-                        _serverConnection?.Dispose();
+                        oldServerConnection = _serverConnection;
                         _serverConnection = serverSocket;
                     }
+                    
+                    // Dispose old connection outside the lock
+                    oldServerConnection?.Dispose();
                     
                     Console.WriteLine($"Server connected from {serverSocket.RemoteEndPoint}");
                     _ = HandleServerAsync(serverSocket);
@@ -124,6 +196,15 @@ namespace BridgeLib
                     var receivedBytes = await clientSocket.ReceiveAsync(new ArraySegment<byte>(buffer));
                     if (receivedBytes <= 0)
                         break;
+                    
+                    // Update channel activity
+                    lock (_lock)
+                    {
+                        if (_clientChannels.TryGetValue(channelId, out var channel))
+                        {
+                            channel.UpdateActivity();
+                        }
+                    }
                     
                     // Forward to server
                     await ForwardToServerAsync(channelId, buffer, receivedBytes);
@@ -218,6 +299,15 @@ namespace BridgeLib
             try
             {
                 await channel.Socket!.SendAsync(new ArraySegment<byte>(message.Data, 0, message.Length));
+                
+                // Update channel activity
+                lock (_lock)
+                {
+                    if (_clientChannels.TryGetValue(message.ChannelId, out var updatedChannel))
+                    {
+                        updatedChannel.UpdateActivity();
+                    }
+                }
             }
             catch (Exception ex)
             {
