@@ -9,5 +9,9 @@
         public bool isEncryptor { get; set; }
         public int mtu { get; set; } = 2048;
         public int channelExpiryTimeout { get; set; } = 60000;
+        public string protocol { get; set; } = "tcp";
+        public string mode { get; set; } = "bridge";
+        public string? brokerHost { get; set; }
+        public int brokerPort { get; set; }
     }
 }
