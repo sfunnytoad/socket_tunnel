@@ -6,8 +6,9 @@ namespace BridgeLib
     public class UdpServer : IDisposable
     {
         Config _config;
-        Socket? _socket;
         object _lock = new object();
+        bool _disposed = false;
+        Socket? _socket = null;
         Dictionary<EndPoint, UdpChannel>? _channels = new Dictionary<EndPoint, UdpChannel>();
 
         public Config config => _config;
@@ -15,21 +16,22 @@ namespace BridgeLib
         public UdpServer(Config config)
         {
             _config = config;
-            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-            _socket.Bind(new IPEndPoint(IPAddress.Any, _config.listeningPort));
         }
 
         public void Dispose()
         {
-            _socket?.Dispose();
-            _socket = null;
-
+            Socket? socket;
             Dictionary<EndPoint, UdpChannel>? originalChannels;
             lock (_lock)
             {
+                socket = _socket;
+                _socket = null;
+                _disposed = true;
                 originalChannels = _channels;
                 _channels = null;
             }
+
+            socket?.Dispose();
 
             if (originalChannels != null)
             {
@@ -43,51 +45,79 @@ namespace BridgeLib
             var buffer = new byte[UdpChannel.headerSize + _config.mtu];
             int receiveOffset = _config.isEncryptor ? UdpChannel.headerSize : 0;
 
-            for (; ;)
+            for (; ; )
             {
-                var receiveResult = await _socket!.ReceiveFromAsync(
-                    new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
-                    new IPEndPoint(IPAddress.Any, 0));
-
                 try
                 {
-                    UdpChannel? channel;
-                    lock (_lock)
+                    using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
                     {
-                        if (_channels == null)
-                            return;
+                        socket.Bind(new IPEndPoint(IPAddress.Any, _config.listeningPort));
+                        _socket = socket;
 
-                        if (!_channels.TryGetValue(receiveResult.RemoteEndPoint, out channel))
+                        for (; ; )
                         {
-                            UdpChannel? newChannel = null;
+                            var receiveResult = await _socket!.ReceiveFromAsync(
+                                new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
+                                new IPEndPoint(IPAddress.Any, 0));
+
                             try
                             {
-                                newChannel = new UdpChannel(this, receiveResult.RemoteEndPoint);
-                                newChannel.start();
-                                _channels.Add(receiveResult.RemoteEndPoint, newChannel);
+                                UdpChannel? channel;
+                                lock (_lock)
+                                {
+                                    if (_channels == null)
+                                        return;
 
-                                channel = newChannel;
-                                newChannel = null;
+                                    if (!_channels.TryGetValue(receiveResult.RemoteEndPoint, out channel))
+                                    {
+                                        UdpChannel? newChannel = null;
+                                        try
+                                        {
+                                            newChannel = new UdpChannel(this, receiveResult.RemoteEndPoint);
+                                            newChannel.start();
+                                            _channels.Add(receiveResult.RemoteEndPoint, newChannel);
+
+                                            channel = newChannel;
+                                            newChannel = null;
+                                        }
+                                        finally
+                                        {
+                                            newChannel?.Dispose();
+                                        }
+                                    }
+                                }
+
+                                await channel.onReceiveDownstream(buffer, receiveOffset, receiveResult.ReceivedBytes);
                             }
-                            finally
+                            catch (Exception ex)
                             {
-                                newChannel?.Dispose();
+                                Console.WriteLine(ex.ToString());
                             }
                         }
                     }
-
-                    await channel.onReceiveDownstream(buffer, receiveOffset, receiveResult.ReceivedBytes);
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine(ex.ToString());
                 }
+                finally
+                {
+                    _socket = null;
+                }
+
+                lock (_lock)
+                    if (_disposed)
+                        break;
+
+                await Task.Delay(5000);
             }
         }
 
         internal async Task sendDownstream(byte[] buffer, int offset, int length, EndPoint remoteEndpoint)
         {
-            await _socket!.SendToAsync(new ArraySegment<byte>(buffer, offset, length), remoteEndpoint);
+            var socket = _socket;
+            if (socket != null)
+                await socket.SendToAsync(new ArraySegment<byte>(buffer, offset, length), remoteEndpoint);
         }
 
         public void removeChannel(EndPoint remoteEndpoint)
