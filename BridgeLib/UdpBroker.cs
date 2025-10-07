@@ -131,7 +131,7 @@ namespace BridgeLib
                     // Store server endpoint
                     lock (_lock)
                     {
-                        if (_serverEndpoint == null)
+                        if (_serverEndpoint == null || _serverEndpoint != receiveResult.RemoteEndPoint)
                         {
                             _serverEndpoint = receiveResult.RemoteEndPoint;
                             Console.WriteLine($"UDP Server connected from {receiveResult.RemoteEndPoint}");
@@ -163,7 +163,11 @@ namespace BridgeLib
         
         private async Task ForwardToServerAsync(uint channelId, byte[] buffer, int length)
         {
-            if (_serverEndpoint == null)
+            EndPoint? serverEndpoint;
+            lock (_lock)
+                serverEndpoint = _serverEndpoint;
+
+            if (serverEndpoint == null)
             {
                 Console.WriteLine("No server connected, dropping data");
                 return;
@@ -173,7 +177,7 @@ namespace BridgeLib
             {
                 var message = new MultiplexedMessage(channelId, buffer, length);
                 var messageBytes = message.ToBytes();
-                await _serverListenerSocket!.SendToAsync(new ArraySegment<byte>(messageBytes), _serverEndpoint);
+                await _serverListenerSocket!.SendToAsync(new ArraySegment<byte>(messageBytes), serverEndpoint);
             }
             catch (Exception ex)
             {
