@@ -240,6 +240,21 @@ namespace BridgeLib
                     var message = MultiplexedMessage.FromBytes(buffer, 0, receivedBytes);
                     if (message != null)
                     {
+                        // Check if this is a hello message (channel 0 with "Hello" content)
+                        if (message.ChannelId == 0 && message.Length == 5)
+                        {
+                            var helloContent = System.Text.Encoding.UTF8.GetString(message.Data, 0, message.Length);
+                            if (helloContent == "Hello")
+                            {
+                                // Reply with hello acknowledgment
+                                var helloReply = new MultiplexedMessage(0, new byte[] { 0x48, 0x65, 0x6C, 0x6C, 0x6F, 0x52 }, 6); // "HelloR"
+                                var replyBytes = helloReply.ToBytes();
+                                await serverSocket.SendAsync(new ArraySegment<byte>(replyBytes));
+                                Console.WriteLine("TCP Broker replied to hello message from server");
+                                continue;
+                            }
+                        }
+                        
                         await ForwardToClientAsync(message);
                     }
                 }
