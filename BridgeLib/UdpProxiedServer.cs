@@ -12,6 +12,7 @@ namespace BridgeLib
         
         private Socket? _brokerConnection;
         private Aes? _cipher;
+        private HashAlgorithm _hasher;
         private MessageTransform? _encryptTransform;
         private MessageTransform? _decryptTransform;
         
@@ -23,11 +24,11 @@ namespace BridgeLib
         public UdpProxiedServer(Config config)
         {
             _config = config;
-            
+
             // Setup encryption
-            using (var hasher = SHA256.Create())
+            _hasher = SHA256.Create();
             {
-                var hash = hasher.ComputeHash(Encoding.UTF8.GetBytes(_config.passphrase!));
+                var hash = _hasher.ComputeHash(Encoding.UTF8.GetBytes(_config.passphrase!));
                 _cipher = Aes.Create();
                 _cipher.KeySize = 256;
                 _cipher.Key = hash;
@@ -60,6 +61,7 @@ namespace BridgeLib
             _encryptTransform?.Dispose();
             _decryptTransform?.Dispose();
             _cipher?.Dispose();
+            _hasher.Dispose();
         }
         
         public async Task StartAsync()

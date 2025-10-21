@@ -5,7 +5,9 @@ namespace BridgeLib
     public class EncryptorCBC : MessageTransform
     {
         SymmetricAlgorithm _cipher;
+        HashAlgorithm _hash;
         int _bsize;
+        int _hashSize;
         byte[] _lastEncryptedBlock;
         object _lock = new object();
 
@@ -14,22 +16,27 @@ namespace BridgeLib
         public EncryptorCBC(SymmetricAlgorithm cipher)
         {
             _cipher = cipher;
+            _hash = SHA256.Create();
+            _hashSize = _hash.HashSize / 8;
             _bsize = cipher.BlockSize / 8;
             _lastEncryptedBlock = new byte[_bsize];
         }
 
-        public void transform(byte[] data, ref int start, ref int length)
+        public bool transform(byte[] data, ref int start, ref int length)
         {
             lock (_lock)
             {
                 if (start < 4 + _bsize)
                     throw new ArgumentOutOfRangeException(nameof(start));
 
+                // Compute message digest
+                var digest = _hash.ComputeHash(data, start, length);
+
                 int originalLength = length;
 
                 // Pad input data
                 length = (length + _bsize - 1) / _bsize * _bsize;
-                if (start + length > data.Length)
+                if (start + length + _hashSize > data.Length)
                     throw new ArgumentException("Padded message would overflow provided buffer.");
 
                 start -= _bsize;
@@ -57,11 +64,18 @@ namespace BridgeLib
                 data[start + 2] = (byte)((uint)originalLength >> 16);
                 data[start + 3] = (byte)((uint)originalLength >> 24);
                 length += 4;
+
+                // Append message digest
+                Array.Copy(digest, 0, data, start + length, digest.Length);
+                length += digest.Length;
             }
+
+            return true;
         }
 
         public void Dispose()
         {
+            _hash.Dispose();
         }
     }
 }

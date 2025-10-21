@@ -8,9 +8,11 @@ namespace BridgeLib
     public class TcpChannel : IDisposable
     {
         public const int headerSize = 20;
+        public const int footerSize = 32;
 
         TcpServer _server;
         Aes _cipher;
+        HashAlgorithm _hasher;
         MessageTransform _encryptTransform, _decryptTransform;
         Socket? _downstreamSocket, _upstreamSocket;
         object _lock = new object();
@@ -20,9 +22,9 @@ namespace BridgeLib
         {
             _server = server;
 
-            using (var hasher = SHA256.Create())
+            _hasher = SHA256.Create();
             {
-                var hash = hasher.ComputeHash(Encoding.UTF8.GetBytes(server.config.passphrase!));
+                var hash = _hasher.ComputeHash(Encoding.UTF8.GetBytes(server.config.passphrase!));
                 _cipher = Aes.Create();
                 _cipher.KeySize = 256;
                 _cipher.Key = hash;
@@ -44,6 +46,8 @@ namespace BridgeLib
 
             _encryptTransform.Dispose();
             _decryptTransform.Dispose();
+
+            _hasher.Dispose();
         }
 
         public void start()
@@ -75,14 +79,15 @@ namespace BridgeLib
             var source = _server.config.isEncryptor ? _downstreamSocket : _upstreamSocket;
             var dest = _server.config.isEncryptor ? _upstreamSocket : _downstreamSocket;
 
-            byte[] buffer = new byte[headerSize + _server.config.mtu];
+            byte[] buffer = new byte[headerSize + _server.config.mtu + footerSize];
             int receiveOffset = headerSize;
+            int receiveEnd = buffer.Length - footerSize;
 
             try
             {
                 for (; ; )
                 {
-                    var receivedBytes = await source!.ReceiveAsync(new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset));
+                    var receivedBytes = await source!.ReceiveAsync(new ArraySegment<byte>(buffer, receiveOffset, receiveEnd - receiveOffset));
                     if (receivedBytes <= 0)
                         break;
 
@@ -110,7 +115,7 @@ namespace BridgeLib
             var source = _server.config.isEncryptor ? _upstreamSocket : _downstreamSocket;
             var dest = _server.config.isEncryptor ? _downstreamSocket : _upstreamSocket;
 
-            var buffer = new byte[headerSize + _server.config.mtu];
+            var buffer = new byte[headerSize + _server.config.mtu + footerSize];
 
             try
             {
@@ -133,7 +138,8 @@ namespace BridgeLib
                         (buffer[start + 2] << 16) |
                         (buffer[start + 3] << 24)
                         ) + _decryptTransform.blockSize - 1)
-                        / _decryptTransform.blockSize * _decryptTransform.blockSize;
+                        / _decryptTransform.blockSize * _decryptTransform.blockSize
+                        + footerSize;
                     while (length < paddedLen)
                     {
                         var receivedBytes = await source!.ReceiveAsync(

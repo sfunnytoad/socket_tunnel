@@ -5,7 +5,9 @@ namespace BridgeLib
     public class DecryptorCBC : MessageTransform
     {
         SymmetricAlgorithm _cipher;
+        HashAlgorithm _hash;
         int _bsize;
+        int _hashSize;
         byte[] _lastEncryptedBlock, _blockBuffer;
         object _lock = new object();
 
@@ -14,16 +16,18 @@ namespace BridgeLib
         public DecryptorCBC(SymmetricAlgorithm cipher)
         {
             _cipher = cipher;
+            _hash = SHA256.Create();
             _bsize = cipher.BlockSize / 8;
+            _hashSize = _hash.HashSize / 8;
             _lastEncryptedBlock = new byte[_bsize];
             _blockBuffer = new byte[_bsize];
         }
 
-        public void transform(byte[] data, ref int start, ref int length)
+        public bool transform(byte[] data, ref int start, ref int length)
         {
             lock (_lock)
             {
-                if (length < 4 + _bsize)
+                if (length < 4 + _bsize + _hashSize)
                     throw new ArgumentException("Message is too short.");
 
                 int originalLength = data[start + 0]
@@ -33,6 +37,9 @@ namespace BridgeLib
 
                 start += 4;
                 length -= 4;
+
+                int digestOffset = start + length - _hashSize;
+                length -= _hashSize;
 
                 if (length < originalLength + _bsize)
                     throw new ArgumentException("Message length in header is larger than size of actual received data.");
@@ -59,11 +66,20 @@ namespace BridgeLib
 
                 start += _bsize;
                 length = originalLength;
+
+                // Verify message digest
+                var digest = _hash.ComputeHash(data, start, length);
+                for (int i = 0; i < digest.Length; ++i)
+                    if (digest[i] != data[digestOffset + i])
+                        return false;
             }
+
+            return true;
         }
 
         public void Dispose()
         {
+            _hash.Dispose();
         }
     }
 }

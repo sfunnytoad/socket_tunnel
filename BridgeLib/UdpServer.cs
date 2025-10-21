@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace BridgeLib
 {
@@ -42,74 +43,55 @@ namespace BridgeLib
 
         public async Task run()
         {
-            var buffer = new byte[UdpChannel.headerSize + _config.mtu];
+            var buffer = new byte[UdpChannel.headerSize + _config.mtu + UdpChannel.footerSize];
             int receiveOffset = _config.isEncryptor ? UdpChannel.headerSize : 0;
+            int receiveEnd = buffer.Length - (_config.isEncryptor ? UdpChannel.footerSize : 0);
 
-            for (; ; )
+            using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             {
-                try
+                socket.Bind(new IPEndPoint(IPAddress.Any, _config.listeningPort));
+                _socket = socket;
+
+                for (; ; )
                 {
-                    using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                    var receiveResult = await _socket!.ReceiveFromAsync(
+                        new ArraySegment<byte>(buffer, receiveOffset, receiveEnd - receiveOffset),
+                        new IPEndPoint(IPAddress.Any, 0));
+
+                    try
                     {
-                        socket.Bind(new IPEndPoint(IPAddress.Any, _config.listeningPort));
-                        _socket = socket;
-
-                        for (; ; )
+                        UdpChannel? channel;
+                        lock (_lock)
                         {
-                            var receiveResult = await _socket!.ReceiveFromAsync(
-                                new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
-                                new IPEndPoint(IPAddress.Any, 0));
+                            if (_channels == null)
+                                return;
 
-                            try
+                            if (!_channels.TryGetValue(receiveResult.RemoteEndPoint, out channel))
                             {
-                                UdpChannel? channel;
-                                lock (_lock)
+                                UdpChannel? newChannel = null;
+                                try
                                 {
-                                    if (_channels == null)
-                                        return;
+                                    newChannel = new UdpChannel(this, receiveResult.RemoteEndPoint);
+                                    newChannel.start();
+                                    _channels.Add(receiveResult.RemoteEndPoint, newChannel);
 
-                                    if (!_channels.TryGetValue(receiveResult.RemoteEndPoint, out channel))
-                                    {
-                                        UdpChannel? newChannel = null;
-                                        try
-                                        {
-                                            newChannel = new UdpChannel(this, receiveResult.RemoteEndPoint);
-                                            newChannel.start();
-                                            _channels.Add(receiveResult.RemoteEndPoint, newChannel);
-
-                                            channel = newChannel;
-                                            newChannel = null;
-                                        }
-                                        finally
-                                        {
-                                            newChannel?.Dispose();
-                                        }
-                                    }
+                                    channel = newChannel;
+                                    newChannel = null;
                                 }
-
-                                await channel.onReceiveDownstream(buffer, receiveOffset, receiveResult.ReceivedBytes);
-                            }
-                            catch (Exception ex)
-                            {
-                                Console.WriteLine(ex.ToString());
+                                finally
+                                {
+                                    newChannel?.Dispose();
+                                }
                             }
                         }
+
+                        await channel.onReceiveDownstream(buffer, receiveOffset, receiveResult.ReceivedBytes);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(ex.ToString());
                     }
                 }
-                catch (Exception ex)
-                {
-                    Console.WriteLine(ex.ToString());
-                }
-                finally
-                {
-                    _socket = null;
-                }
-
-                lock (_lock)
-                    if (_disposed)
-                        break;
-
-                await Task.Delay(5000);
             }
         }
 

@@ -8,9 +8,11 @@ namespace BridgeLib
     public class UdpChannel : IDisposable
     {
         public const int headerSize = 20;
+        public const int footerSize = 32;
 
         UdpServer _server;
         Aes _cipher;
+        HashAlgorithm _hasher;
         MessageTransform _downstreamTransform, _upstreamTransform;
         Socket? _socket;
         EndPoint _remoteEndPoint;
@@ -22,9 +24,9 @@ namespace BridgeLib
         {
             _server = server;
 
-            using (var hasher = SHA256.Create())
+            _hasher = SHA256.Create();
             {
-                var hash = hasher.ComputeHash(Encoding.UTF8.GetBytes(server.config.passphrase!));
+                var hash = _hasher.ComputeHash(Encoding.UTF8.GetBytes(server.config.passphrase!));
                 _cipher = Aes.Create();
                 _cipher.KeySize = 256;
                 _cipher.Key = hash;
@@ -55,6 +57,9 @@ namespace BridgeLib
             _socket?.Dispose();
             _socket = null;
 
+            _hasher.Dispose();
+            _cipher.Dispose();
+
             _downstreamTransform.Dispose();
             _upstreamTransform.Dispose();
         }
@@ -69,15 +74,16 @@ namespace BridgeLib
 
         private async Task runDownstream()
         {
-            byte[] buffer = new byte[headerSize + _server.config.mtu];
+            byte[] buffer = new byte[headerSize + _server.config.mtu + footerSize];
             int receiveOffset = _server.config.isEncryptor ? 0 : headerSize;
+            int receiveEnd = buffer.Length - (_server.config.isEncryptor ? 0 : footerSize);
 
             try
             {
                 for (; ; )
                 {
                     var receiveResult = await _socket!.ReceiveFromAsync(
-                        new ArraySegment<byte>(buffer, receiveOffset, buffer.Length - receiveOffset),
+                        new ArraySegment<byte>(buffer, receiveOffset, receiveEnd - receiveOffset),
                         new IPEndPoint(IPAddress.Any, 0));
                     // if (receiveResult.RemoteEndPoint != _upstreamEndpoint)
                     //     continue;
@@ -97,7 +103,13 @@ namespace BridgeLib
                         }
 #endif
 
-                        _downstreamTransform.transform(buffer, ref start, ref length);
+                        if (!_downstreamTransform.transform(buffer, ref start, ref length))
+                        {
+#if DEBUG
+                            Console.WriteLine("Ignored message with invalid digest");
+#endif
+                            continue;
+                        }
 
 #if DEBUG
                         if (_server.config.isEncryptor)
@@ -162,7 +174,13 @@ namespace BridgeLib
 #endif
 
             resetExpiryTimer();
-            _upstreamTransform.transform(buffer, ref start, ref length);
+            if (!_upstreamTransform.transform(buffer, ref start, ref length))
+            {
+#if DEBUG
+                Console.WriteLine("Ignored mesasge with invalid digest");
+#endif
+                return;
+            }
 
 #if DEBUG
             if (!_server.config.isEncryptor)
